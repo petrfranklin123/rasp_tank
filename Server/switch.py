@@ -20,23 +20,47 @@
 ВАЖНО:
     switchSetup() обязательно вызывать ДО switch(), иначе led1..led3
     не существуют и будет NameError.
+
+    GPIO9 и GPIO11 одновременно являются SPI0-MISO и SPI0-SCLK. Если в
+    /boot/firmware/config.txt включён "dtparam=spi=on" (нужен для WS2812
+    в robotLight.py), ядро занимает эти пины и lgpio не может их захватить
+    (ошибка "xGpioHandleRequest: Invalid argument" / lgpio.error).
+    Поэтому создание LED обёрнуто в try/except: недоступный порт просто
+    отключается (ledN = None), а сервер продолжает работать.
 ===============================================================================
 """
 
 import time
 from gpiozero import LED
 
+led1 = None
+led2 = None
+led3 = None
+
+def create_led(pin):
+    """Пытается создать LED на указанном GPIO (BCM).
+
+    Вход:  pin — номер пина BCM.
+    Выход: объект LED или None, если пин занят (например, драйвером SPI).
+    """
+    try:
+        return LED(pin)
+    except Exception as e:
+        print(f"switch.py: GPIO{pin} unavailable ({e}), port disabled")
+        return None
+
 def switchSetup():
     """Создаёт объекты LED для трёх портов и сохраняет их в глобальные
     переменные led1, led2, led3.
 
     Вход:  нет.
-    Выход: нет (побочный эффект — глобальные led1..led3).
+    Выход: нет (побочный эффект — глобальные led1..led3; для занятых
+           пинов там будет None).
     """
     global led1,led2,led3
-    led1 = LED(9)
-    led2 = LED(25)
-    led3 = LED(11)
+    led1 = create_led(9)
+    led2 = create_led(25)
+    led3 = create_led(11)
 
 def switch(port, status):
     """Включает/выключает один порт.
@@ -45,24 +69,18 @@ def switch(port, status):
       port   — номер порта: 1, 2 или 3.
       status — 1 = включить (LED.on()), 0 = выключить (LED.off()).
     Выход: нет. При неверном port печатает подсказку в консоль.
+           Если LED для порта не создан (пин занят), вызов игнорируется.
     """
-    if port == 1:
-        if status == 1:
-            led1.on()
-        elif status == 0:
-            led1.off()
-    elif port == 2:
-        if status == 1:
-            led2.on()
-        elif status == 0:
-            led2.off()
-    elif port == 3:
-        if status == 1:
-            led3.on()
-        elif status == 0:
-            led3.off()
-    else:
-        print('Wrong Command: Example--switch(3, 1)->to switch on port3')
+    led = {1: led1, 2: led2, 3: led3}.get(port)
+    if led is None:
+        if port not in (1, 2, 3):
+            print('Wrong Command: Example--switch(3, 1)->to switch on port3')
+        return
+
+    if status == 1:
+        led.on()
+    elif status == 0:
+        led.off()
 
 def set_all_switch_off():
     """Выключает все три порта сразу.
@@ -73,6 +91,21 @@ def set_all_switch_off():
     switch(1,0)
     switch(2,0)
     switch(3,0)
+
+def switchClose():
+    """Закрывает созданные LED и сбрасывает глобальные переменные.
+
+    Вход/выход: нет. Полезно вызывать при остановке сервера, чтобы
+    освободить пины до следующего запуска.
+    """
+    global led1, led2, led3
+    for led in (led1, led2, led3):
+        if led is not None:
+            try:
+                led.close()
+            except Exception:
+                pass
+    led1 = led2 = led3 = None
 
 
 if __name__ == "__main__":
